@@ -259,9 +259,17 @@ function toCustomers(rows) {
   if (!rows.length) throw new Error("Fayl bo'sh");
   const head = rows[0].map(x => String(x).toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
   const col = re => head.findIndex(h => re.test(h));
-  const id = col(/^(id|idraqam|mijozid|kod|code|customerid|clientid|userid)/), tel = col(/^(tel|phone|nomer|raqam|телефон)/);
+  // ID ustuni: avval qiymatlari FF... bo'lgan ustun qidiriladi, keyin sarlavha nomi
+  const body = rows.slice(1), share = (i, re) => body.filter(r => re.test(String(r[i] ?? '').trim())).length / (body.length || 1);
+  const ff = head.map((_, i) => share(i, /^FF[- ]?\d{2,8}$/i));
+  let id = ff.indexOf(Math.max(...ff));
+  if (ff[id] < 0.3) {
+    id = col(/^(id|idraqam|mijozid|kod|code|customerid|clientid|userid)/);
+    if (id >= 0 && share(id, /^[0-9a-f]{24}$/i) > 0.5) id = -1;
+  }
+  const tel = col(/^(tel|phone|nomer|raqam|телефон)/);
   const name = col(/^(ism|fio|name|fullname|firstname|mijoz$|familiya|имя|фио)/), last = col(/^(familiya|lastname|surname)/);
-  if (id < 0 || tel < 0) throw new Error('Birinchi qatorda "ID" va "Telefon" ustunlari bo\'lishi kerak');
+  if (id < 0 || tel < 0) throw new Error((id < 0 ? 'FF... ko\'rinishidagi ID ustuni' : 'Telefon ustuni') + ' topilmadi. Fayldagi ustunlar: ' + rows[0].join(', '));
   return rows.slice(1).map(r => ({ code: String(r[id] ?? '').trim(), phone: String(r[tel] ?? ''),
     name: [name >= 0 ? r[name] : '', last >= 0 && last !== name ? r[last] : ''].filter(Boolean).join(' ') })).filter(r => r.code);
 }
@@ -310,7 +318,7 @@ const DO = {
       out.textContent = 'Yuklanmoqda… ' + Math.round(Math.min(list.length, i + 2000) / list.length * 100) + '%';
     }
     const noTel = list.filter(r => r.phone.replace(/\D/g, '').length < 9).length;
-    out.textContent = `Tayyor: ${saved} ta mijoz saqlandi` + (noTel ? `\n${noTel} tasida telefon yo'q — ular ro'yxatdan o'ta olmaydi` : '');
+    out.textContent = `Tayyor: ${saved} ta mijoz saqlandi\nID namunasi: ${list.slice(0, 3).map(r => r.code).join(', ')}` + (noTel ? `\n${noTel} tasida telefon yo'q — ular ro'yxatdan o'ta olmaydi` : '');
   }
 };
 
