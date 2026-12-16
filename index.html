@@ -259,9 +259,9 @@ function toCustomers(rows) {
   if (!rows.length) throw new Error("Fayl bo'sh");
   const head = rows[0].map(x => String(x).toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
   const col = re => head.findIndex(h => re.test(h));
-  // ID ustuni: avval qiymatlari FF... bo'lgan ustun qidiriladi, keyin sarlavha nomi
+  // ID ustuni: avval qiymatlari FAR... yoki FF... bo'lgan ustun qidiriladi, keyin sarlavha nomi
   const body = rows.slice(1), share = (i, re) => body.filter(r => re.test(String(r[i] ?? '').trim())).length / (body.length || 1);
-  const ff = head.map((_, i) => share(i, /^FF[- ]?\d{2,8}$/i));
+  const ff = head.map((_, i) => share(i, /^(FAR|FF)[ -]?\d{2,8}$/i));
   let id = ff.indexOf(Math.max(...ff));
   if (ff[id] < 0.3) {
     id = col(/^(id|idraqam|mijozid|kod|code|customerid|clientid|userid)/);
@@ -269,7 +269,7 @@ function toCustomers(rows) {
   }
   const tel = col(/^(tel|phone|nomer|raqam|телефон)/);
   const name = col(/^(ism|fio|name|fullname|firstname|mijoz$|familiya|имя|фио)/), last = col(/^(familiya|lastname|surname)/);
-  if (id < 0 || tel < 0) throw new Error((id < 0 ? 'FF... ko\'rinishidagi ID ustuni' : 'Telefon ustuni') + ' topilmadi. Fayldagi ustunlar: ' + rows[0].join(', '));
+  if (id < 0 || tel < 0) throw new Error((id < 0 ? 'FAR... ko\'rinishidagi ID ustuni' : 'Telefon ustuni') + ' topilmadi. Fayldagi ustunlar: ' + rows[0].join(', '));
   return rows.slice(1).map(r => ({ code: String(r[id] ?? '').trim(), phone: String(r[tel] ?? ''),
     name: [name >= 0 ? r[name] : '', last >= 0 && last !== name ? r[last] : ''].filter(Boolean).join(' ') })).filter(r => r.code);
 }
