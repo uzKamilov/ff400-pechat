@@ -254,24 +254,34 @@ async function csvRows(file) {
   const first = text.split(/\r?\n/)[0], dl = ['\t', ';', ','].find(x => first.includes(x)) || ',';
   return text.split(/\r?\n/).map(l => l.split(dl).map(x => x.replace(/^"(.*)"$/, '$1')));
 }
-function toCustomers(rows) {
+/* Ustunlarni taxmin qiladi, admin esa tasdiqlaydi */
+let XL = null;
+function readTable(rows) {
   rows = rows.filter(r => r.some(x => String(x).trim()));
-  if (!rows.length) throw new Error("Fayl bo'sh");
-  const head = rows[0].map(x => String(x).toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
-  const col = re => head.findIndex(h => re.test(h));
-  // ID ustuni: avval qiymatlari FAR... yoki FF... bo'lgan ustun qidiriladi, keyin sarlavha nomi
-  const body = rows.slice(1), share = (i, re) => body.filter(r => re.test(String(r[i] ?? '').trim())).length / (body.length || 1);
-  const ff = head.map((_, i) => share(i, /^(FAR|FF)[ -]?\d{2,8}$/i));
-  let id = ff.indexOf(Math.max(...ff));
-  if (ff[id] < 0.3) {
-    id = col(/^(id|idraqam|mijozid|kod|code|customerid|clientid|userid)/);
-    if (id >= 0 && share(id, /^[0-9a-f]{24}$/i) > 0.5) id = -1;
-  }
-  const tel = col(/^(tel|phone|nomer|raqam|телефон)/);
-  const name = col(/^(ism|fio|name|fullname|firstname|mijoz$|familiya|имя|фио)/), last = col(/^(familiya|lastname|surname)/);
-  if (id < 0 || tel < 0) throw new Error((id < 0 ? 'FAR... ko\'rinishidagi ID ustuni' : 'Telefon ustuni') + ' topilmadi. Fayldagi ustunlar: ' + rows[0].join(', '));
-  return rows.slice(1).map(r => ({ code: String(r[id] ?? '').trim(), phone: String(r[tel] ?? ''),
-    name: [name >= 0 ? r[name] : '', last >= 0 && last !== name ? r[last] : ''].filter(Boolean).join(' ') })).filter(r => r.code);
+  if (rows.length < 2) throw new Error("Fayl bo'sh");
+  const width = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  const head = Array.from({length:width}, (_, i) => String(rows[0][i] ?? '').trim() || (i + 1) + '-ustun');
+  const data = rows.slice(1);
+  const vals = i => data.map(r => String(r[i] ?? '').trim()).filter(Boolean);
+  const norm = head.map(x => x.toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
+  const byName = re => norm.findIndex(h => re.test(h));
+  // Eng ko'p HAR XIL mos qiymatli ustun: filial ustuni (hammasida FF-400) shu sabab tanlanmaydi
+  const best = test => {
+    const n = head.map((_, i) => new Set(vals(i).filter(test)).size), m = Math.max(...n);
+    return m > 1 || (m === 1 && data.length === 1) ? n.indexOf(m) : -1;
+  };
+  let id = best(v => /^(FAR|FF)[ -]?\d{3,8}$/i.test(v));
+  if (id < 0) id = byName(/^(tezid|mijozid|clientid|customerid|userid|idraqam|clientcode|customercode|code|kod)/);
+  let tel = byName(/^(tel|phone|nomer|телефон)/);
+  if (tel < 0) tel = best(v => /^(998)?\d{9}$/.test(v.replace(/[ +()-]/g, '')));
+  let name = byName(/^(fullname|fio|ism|name|фио|имя)/);
+  if (name < 0) name = byName(/^(firstname|mijoz$|familiya)/);
+  return { head, data, id, tel, name, sample: i => [...new Set(vals(i))].slice(0, 2).join(', ').slice(0, 34) };
+}
+const pickList = (key, label) => `<label for="col_${key}">${label}</label><select id="col_${key}" style="width:100%;border:1.5px solid var(--line);border-radius:14px;padding:13px;background:#fff;font:inherit">
+  <option value="-1">— tanlang —</option>${XL.head.map((h, i) => `<option value="${i}" ${XL[key] === i ? 'selected' : ''}>${esc(h)}: ${esc(XL.sample(i))}</option>`).join('')}</select>`;
+function toCustomers(x, id, tel, name) {
+  return x.data.map(r => ({ code: String(r[id] ?? '').trim(), phone: String(r[tel] ?? ''), name: name >= 0 ? String(r[name] ?? '') : '' })).filter(r => r.code);
 }
 
 const DO = {
@@ -310,15 +320,27 @@ const DO = {
   async import() {
     const f = $('#file').files[0];
     if (!f) throw new Error('Avval faylni tanlang');
-    const out = $('#prog'); out.textContent = "O'qilmoqda…";
-    const list = toCustomers(/\.xlsx$/i.test(f.name) ? await xlsxRows(f) : await csvRows(f));
-    let saved = 0;
+    $('#prog').textContent = "O'qilmoqda…";
+    XL = readTable(/\.xlsx$/i.test(f.name) ? await xlsxRows(f) : await csvRows(f));
+    $('#prog').textContent = '';
+    sheet(`<h2>Ustunlarni tekshiring</h2><div class="sub">Faylda ${XL.data.length} ta qator. Har birida namunasi ko'rsatilgan.</div><div style="text-align:left">
+      ${pickList('id', 'Mijoz ID (masalan FAR10313)')}${pickList('tel', 'Telefon raqami')}${pickList('name', 'Ism (ixtiyoriy)')}</div><button class="btn lime" data-do="send">To'g'ri, yuklash</button>`);
+  },
+  async send() {
+    const id = +$('#col_id').value, tel = +$('#col_tel').value, name = +$('#col_name').value;
+    if (id < 0 || tel < 0) throw new Error('ID va telefon ustunini tanlang');
+    const list = toCustomers(XL, id, tel, name), kinds = new Set(list.map(r => r.code.toUpperCase())).size;
+    if (!list.length) throw new Error("Bu ustunda ID yo'q");
+    if (kinds < list.length / 2) throw new Error('Tanlangan ID ustunida qiymatlar takrorlanyapti. Boshqa ustunni tanlang.');
+    close();
+    const out = $('#prog'); let saved = 0;
     for (let i = 0; i < list.length; i += 2000) {
       saved += (await api('import', {rows: JSON.stringify(list.slice(i, i + 2000))})).saved;
       out.textContent = 'Yuklanmoqda… ' + Math.round(Math.min(list.length, i + 2000) / list.length * 100) + '%';
     }
     const noTel = list.filter(r => r.phone.replace(/\D/g, '').length < 9).length;
     out.textContent = `Tayyor: ${saved} ta mijoz saqlandi\nID namunasi: ${list.slice(0, 3).map(r => r.code).join(', ')}` + (noTel ? `\n${noTel} tasida telefon yo'q — ular ro'yxatdan o'ta olmaydi` : '');
+    api('stats').then(s => { const b = document.querySelector('#stats b'); if (b) b.textContent = s.base; }).catch(() => {});
   }
 };
 
