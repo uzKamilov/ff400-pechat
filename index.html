@@ -10,7 +10,7 @@
 <style>
 :root{--brand:#a82682;--deep:#5d0f48;--lime:#afcb1f;--bg:#faf6f9;--card:#fff;--line:#eddfe9;--text:#2b1424;--mute:#85697c}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-body{min-height:100vh;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px 16px 32px}
+body{background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px 16px 96px}
 main{max-width:460px;margin:0 auto}
 button,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none}
@@ -60,6 +60,24 @@ input:focus,textarea:focus{border-color:var(--brand)}
 .qr svg{display:block;width:100%}
 .big{width:230px;margin:6px auto 10px}
 .big svg{width:100%;display:block}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:center;gap:60px;padding:9px 0 calc(9px + env(safe-area-inset-bottom));z-index:5}
+nav[hidden]{display:none}
+nav button{display:flex;flex-direction:column;align-items:center;font-size:12px;color:var(--mute);gap:3px}
+nav button.on{color:var(--brand);font-weight:700}
+.step{display:flex;align-items:center;gap:14px;margin:14px 0}
+.step button{width:56px;height:56px;border-radius:18px;border:1.5px solid var(--line);font-size:28px;color:var(--brand);flex:none}
+.step input{text-align:center;font-size:28px;font-weight:800}
+.seg{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:5px;position:sticky;top:8px;z-index:4}
+.seg button{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0;border-radius:13px;font-size:11px;color:var(--mute)}
+.seg button.on{background:var(--brand);color:#fff;font-weight:700}
+.seg em{position:absolute;top:2px;right:8px;min-width:18px;border-radius:99px;background:#e0344a;color:#fff;font:700 11px/18px system-ui,sans-serif;padding:0 5px}
+.seg em[hidden]{display:none}
+.per{display:flex;gap:6px;margin-top:10px}
+.per div{flex:1;text-align:center;background:var(--bg);border-radius:12px;padding:10px 2px}
+.per b{display:block;font-size:20px;color:var(--brand)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stats div{background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.stats b{display:block;font-size:22px;color:var(--brand)}
 #toast{position:fixed;left:16px;right:16px;top:12px;z-index:20;background:var(--text);color:#fff;border-radius:14px;padding:13px 16px;text-align:center}
 #toast[hidden]{display:none}
 </style>
@@ -68,6 +86,7 @@ input:focus,textarea:focus{border-color:var(--brand)}
 <div id="toast" hidden></div>
 <main id="main"><div class="box sub">Yuklanmoqda…</div></main>
 <div id="modal"></div>
+<nav id="nav" hidden></nav>
 <script>
 const tg = window.Telegram && Telegram.WebApp;
 if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('#faf6f9'); tg.setBackgroundColor('#faf6f9'); } catch (_) {} }
@@ -105,7 +124,7 @@ function stamp() {
   <image href="logo.png" x="56" y="74" width="88" height="52"/></svg>`;
 }
 
-let S = null, seen = null, timer = null;
+let S = null, tab = 'card', cur = null, req = '', seen = null, timer = null;
 
 async function api(action, data = {}) {
   const f = new FormData();
@@ -119,8 +138,12 @@ async function api(action, data = {}) {
 }
 function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(t.h); t.h = setTimeout(() => t.hidden = true, 3500); }
 const buzz = t => { try { tg.HapticFeedback.notificationOccurred(t); } catch (_) {} };
+const ask = m => new Promise(ok => tg && tg.showConfirm && tg.isVersionAtLeast('6.2') ? tg.showConfirm(m, ok) : ok(confirm(m)));
 
 function render() {
+  $('#nav').hidden = !S.admin;
+  $('#nav').innerHTML = [['card','card','Kartam'],['admin','shield','Admin']].map(t => `<button data-tab="${t[0]}" class="${tab===t[0]?'on':''}">${icon(t[1])}${t[2]}</button>`).join('');
+  if (tab === 'admin') return viewAdmin();
   if (!S.card) return viewReg();
   viewCard();
 }
@@ -159,12 +182,146 @@ async function refresh() {
   const before = S.card && S.card.stamps;
   const s = await api('state');
   S = s;
-  if (s.card && s.card.stamps !== before) { close(); buzz('success'); render(); toast('Kartangiz yangilandi: ' + s.card.stamps + ' ta pechat'); }
+  if (s.card && s.card.stamps !== before) { close(); buzz('success'); if (tab === 'card') render(); toast('Kartangiz yangilandi: ' + s.card.stamps + ' ta pechat'); }
 }
 
-/* ---------- Admin skaneri: mijoz kartasi botdagi chatga yuboriladi ---------- */
-function scanner() {
-  $('#main').innerHTML = `<div class="box"><h2>Pechat qo'shish</h2><div class="sub">Mijozning QR kodini skanerlang. Kartasi botdagi chatga keladi.</div><button class="btn lime" data-do="scan">${icon('qr')}Skanerlash</button></div>`;
+/* ---------- Admin ---------- */
+const SECTIONS = [['pechat','qr','Pechat'],['pending','gift',"So'rovlar"],['stats','chart','Statistika'],['base','users','Baza'],['settings','gear','Sozlama']];
+let section = 'pechat';
+const rowBtn = c => `<button class="row" data-token="${c.token}"><span>${esc(c.name || 'Mijoz')}<small>${esc(c.code)} · ${esc(c.phone)}</small></span><b>${c.stamps}</b></button>`;
+function viewAdmin() {
+  cur = null;
+  const body = {
+    pechat: () => `<button class="btn lime" data-do="scan" style="padding:22px;font-size:18px">${icon('qr')}Pechat qo'shish</button>
+      <div class="box"><h2>QR ishlamasa</h2><input id="q" placeholder="ID, ism yoki telefon"><button class="btn ghost" data-do="find">Qidirish</button><div id="found"></div></div>`,
+    pending: () => `<div class="box" id="pending"><div class="sub">Yuklanmoqda…</div></div>`,
+    stats: () => `<div id="stats"><div class="box sub">Yuklanmoqda…</div></div>`,
+    base: () => `<div class="box"><h2>Mijozlar bazasi</h2><div class="sub">Excel (.xlsx) yoki CSV. Ustunlar: ID, ism, telefon. Qayta yuklasangiz pechatlar o'chmaydi.</div>
+      <input type="file" id="file" accept=".xlsx,.csv,.txt" style="margin-top:12px"><button class="btn" data-do="import">Yuklash</button><div class="sub" id="prog" style="margin-top:8px;white-space:pre-line"></div></div>`,
+    settings: () => `<div class="box"><h2>Sozlamalar</h2>
+      <label for="goal">Kartada nechta pechat bo'ladi</label><input id="goal" type="number" value="${esc(S.settings.goal)}">
+      <label for="gift">Sovg'a nomi</label><input id="gift" value="${esc(S.settings.gift)}">
+      <button class="btn" data-do="save">Saqlash</button></div>`
+  };
+  $('#main').innerHTML = `<div class="seg">${SECTIONS.map(x => `<button data-sec="${x[0]}" class="${section === x[0] ? 'on' : ''}">${icon(x[1])}<span>${x[2]}</span><em id="badge-${x[0]}" hidden></em></button>`).join('')}</div>${body[section]()}`;
+  loadPending();
+  if (section === 'stats') loadStats();
+}
+function loadPending() {
+  api('pending').then(r => {
+    const b = $('#badge-pending'); if (b) { b.textContent = r.list.length; b.hidden = !r.list.length; }
+    const e = $('#pending'); if (e) e.innerHTML = r.list.length ? `<h2>Tasdiqlash kutilmoqda: ${r.list.length}</h2>${r.list.map(rowBtn).join('')}` : '<div class="sub">Hozircha so\'rov yo\'q.</div>';
+  }).catch(e => toast(e.message));
+}
+function loadStats() {
+  api('stats').then(s => {
+    const e = $('#stats'); if (!e) return;
+    if (!s.periods) throw new Error("Statistika uchun update.sql ni Run qiling");
+    const cell = (v, t) => `<div><b>${v}</b><span class="sub">${t}</span></div>`;
+    const P = [['day','Bugun'],['week','7 kun'],['month','30 kun']];
+    const table = (title, key, total) => `<div class="box"><h2>${title}</h2><div class="per">${P.map(p => cell(s.periods[p[0]][key], p[1])).join('')}${total === undefined ? '' : cell(total, 'Jami')}</div></div>`;
+    e.innerHTML = `<div class="stats" style="margin-top:14px">${cell(s.users, 'Bot foydalanuvchisi')}${cell(s.linked, "Ro'yxatdan o'tgan")}${cell(s.base, 'Bazadagi mijoz')}${cell(s.base ? Math.round(s.linked / s.base * 100) + '%' : '0%', 'Bazadan ulangani')}</div>`
+      + table('Faol foydalanuvchilar', 'active') + table('Yangi foydalanuvchilar', 'new', s.users) + table('Berilgan pechatlar', 'stamps', s.stamps) + table("Berilgan sovg'alar", 'rewards', s.rewards);
+  }).catch(err => { const e = $('#stats'); if (e) e.innerHTML = `<div class="box">${esc(err.message)}</div>`; });
+}
+
+const newReq = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+function viewClient(c) {
+  cur = c; req = newReq();
+  const g = +S.settings.goal;
+  $('#main').innerHTML = `<button class="btn ghost" data-do="back" style="margin-top:0">Orqaga</button>
+  <div class="box"><h2>${esc(c.name || 'Mijoz')}</h2><div class="sub">ID: ${esc(c.code)}<br>Telefon: ${c.phone ? '+998 ' + esc(c.phone) : "yo'q"}<br>Botga ulangan: ${c.linked ? 'ha' : "yo'q"}</div>
+    <div class="stats" style="margin-top:12px"><div><b>${c.stamps} / ${g}</b><span class="sub">Hozirgi pechat</span></div><div><b>${c.rewards}</b><span class="sub">Olgan sovg'asi</span></div></div></div>
+  ${c.stamps >= g ? `<button class="btn lime" data-do="reward">${icon('gift')}Tasdiqlash: sovg'a berildi (${esc(S.settings.gift)})</button>` : ''}
+  <div class="box"><h2>Nechta pechat qo'shamiz?</h2>
+    <label for="kg">Yuk og'irligi, kg (ixtiyoriy, o'zi hisoblaydi)</label><input id="kg" inputmode="decimal" placeholder="Masalan: 7">
+    <div class="step"><button data-do="step" data-d="-1">−</button><input id="n" type="number" inputmode="numeric" value="1"><button data-do="step" data-d="1">+</button></div>
+    <button class="btn" data-do="add">Saqlash</button></div>
+  ${c.history.length ? `<div class="box"><h2>Tarix</h2>${history(c)}${c.history[0].kind === 'add' ? '<button class="btn ghost" data-do="undo">Oxirgi pechatni bekor qilish</button>' : ''}</div>` : ''}
+  ${c.linked ? '<button class="btn ghost" data-do="unlink">Telegram akkauntni uzish</button>' : ''}`;
+  scrollTo(0, 0);
+}
+async function openToken(token) { viewClient(await api('scan', {token})); }
+
+/* Excel/CSV faylni telefonning o'zida o'qish */
+const unxml = s => s.replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const tText = s => [...s.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => unxml(m[1])).join('');
+async function unzip(file) {
+  const tailLen = Math.min(file.size, 65557);
+  const tail = new DataView(await file.slice(file.size - tailLen).arrayBuffer());
+  let e = tailLen - 22; while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('Bu xlsx fayl emas');
+  const n = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), off = tail.getUint32(e + 16, true);
+  const cd = new DataView(await file.slice(off, off + size).arrayBuffer());
+  const out = {}; let p = 0;
+  for (let i = 0; i < n; i++) {
+    const nl = cd.getUint16(p + 28, true), xl = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true);
+    const name = new TextDecoder().decode(new Uint8Array(cd.buffer, p + 46, nl));
+    const ent = { method: cd.getUint16(p + 10, true), csize: cd.getUint32(p + 20, true), lo: cd.getUint32(p + 42, true) };
+    out[name] = async () => {
+      const h = new DataView(await file.slice(ent.lo, ent.lo + 30).arrayBuffer());
+      const start = ent.lo + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+      let s = file.slice(start, start + ent.csize).stream();
+      if (ent.method) s = s.pipeThrough(new DecompressionStream('deflate-raw'));
+      return new Response(s).text();
+    };
+    p += 46 + nl + xl + cl;
+  }
+  return out;
+}
+async function xlsxRows(file) {
+  const z = await unzip(file);
+  const names = Object.keys(z).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => a.localeCompare(b, undefined, {numeric:true}));
+  if (!names.length) throw new Error("Excel varag'i topilmadi");
+  const shared = z['xl/sharedStrings.xml'] ? [...(await z['xl/sharedStrings.xml']()).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(m => tText(m[1])) : [];
+  const rows = [];
+  for (const rm of (await z[names[0]]()).matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    const line = []; let i = 0;
+    for (const cm of (rm[1] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const ref = cm[1].match(/\br="([A-Z]+)\d+"/);
+      if (ref) { i = 0; for (const ch of ref[1]) i = i * 26 + ch.charCodeAt(0) - 64; i--; }
+      const t = (cm[1].match(/\bt="(\w+)"/) || [])[1], body = cm[2] || '', v = body.match(/<v>([\s\S]*?)<\/v>/);
+      line[i++] = t === 's' ? (shared[+(v && v[1])] ?? '') : t === 'inlineStr' ? tText(body) : (v ? unxml(v[1]) : '');
+    }
+    rows.push(Array.from(line, x => x ?? ''));
+  }
+  return rows;
+}
+async function csvRows(file) {
+  const buf = await file.arrayBuffer(); let text;
+  try { text = new TextDecoder('utf-8', {fatal:true}).decode(buf); } catch (_) { text = new TextDecoder('windows-1251').decode(buf); }
+  text = text.replace(/^﻿/, '');
+  const first = text.split(/\r?\n/)[0], dl = ['\t', ';', ','].find(x => first.includes(x)) || ',';
+  return text.split(/\r?\n/).map(l => l.split(dl).map(x => x.replace(/^"(.*)"$/, '$1')));
+}
+/* Ustunlarni taxmin qiladi, admin esa tasdiqlaydi */
+let XL = null;
+function readTable(rows) {
+  rows = rows.filter(r => r.some(x => String(x).trim()));
+  if (rows.length < 2) throw new Error("Fayl bo'sh");
+  const width = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  const head = Array.from({length:width}, (_, i) => String(rows[0][i] ?? '').trim() || (i + 1) + '-ustun');
+  const data = rows.slice(1);
+  const vals = i => data.map(r => String(r[i] ?? '').trim()).filter(Boolean);
+  const norm = head.map(x => x.toLowerCase().replace(/[^a-zа-я0-9]/g, ''));
+  const byName = re => norm.findIndex(h => re.test(h));
+  // Eng ko'p HAR XIL mos qiymatli ustun: filial ustuni (hammasida FF-400) shu sabab tanlanmaydi
+  const best = test => {
+    const n = head.map((_, i) => new Set(vals(i).filter(test)).size), m = Math.max(...n);
+    return m > 1 || (m === 1 && data.length === 1) ? n.indexOf(m) : -1;
+  };
+  let id = best(v => /^(FAR|FF)[ -]?\d{3,8}$/i.test(v));
+  if (id < 0) id = byName(/^(tezid|mijozid|clientid|customerid|userid|idraqam|clientcode|customercode|code|kod)/);
+  let tel = byName(/^(tel|phone|nomer|телефон)/);
+  if (tel < 0) tel = best(v => /^(998)?\d{9}$/.test(v.replace(/[ +()-]/g, '')));
+  let name = byName(/^(fullname|fio|ism|name|фио|имя)/);
+  if (name < 0) name = byName(/^(firstname|mijoz$|familiya)/);
+  return { head, data, id, tel, name, sample: i => [...new Set(vals(i))].slice(0, 2).join(', ').slice(0, 34) };
+}
+const pickList = (key, label) => `<label for="col_${key}">${label}</label><select id="col_${key}" style="width:100%;border:1.5px solid var(--line);border-radius:14px;padding:13px;background:#fff;font:inherit">
+  <option value="-1">— tanlang —</option>${XL.head.map((h, i) => `<option value="${i}" ${XL[key] === i ? 'selected' : ''}>${esc(h)}: ${esc(XL.sample(i))}</option>`).join('')}</select>`;
+function toCustomers(x, id, tel, name) {
+  return x.data.map(r => ({ code: String(r[id] ?? '').trim(), phone: String(r[tel] ?? ''), name: name >= 0 ? String(r[name] ?? '') : '' })).filter(r => r.code);
 }
 
 const DO = {
@@ -177,33 +334,76 @@ const DO = {
   zoom() { sheet(`<div class="big">${stamp()}</div><div class="sub">Tez-Tez FF-400 Farg'ona punkti pechati</div>`); },
   close,
   scan() {
-    if (!(tg && tg.showScanQrPopup && tg.isVersionAtLeast('6.4'))) throw new Error("Skaner faqat telefondagi Telegramda ishlaydi. Botga mijoz ID sini yozing.");
+    if (!(tg && tg.showScanQrPopup && tg.isVersionAtLeast('6.4'))) throw new Error("Skaner faqat telefondagi Telegramda ishlaydi. Qidiruvdan foydalaning.");
     tg.showScanQrPopup({text:'Mijozning QR kodini kameraga tuting'}, text => {
       if (!text.startsWith('FF400:')) return false;
-      api('scan', {token: text.slice(6)}).then(() => { buzz('success'); tg.close(); }).catch(e => toast(e.message));
+      openToken(text.slice(6)).catch(e => toast(e.message));
       return true;
     });
+  },
+  async find() {
+    const r = await api('find', {q: $('#q').value});
+    $('#found').innerHTML = r.list.length ? r.list.map(rowBtn).join('') : '<div class="sub" style="margin-top:10px">Topilmadi</div>';
+  },
+  back() { viewAdmin(); },
+  step(b) { $('#n').value = Math.max(1, Math.min(100, (+$('#n').value || 0) + +b.dataset.d)); },
+  async add() {
+    const n = +$('#n').value;
+    if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error("Pechat soni 1 dan 100 gacha bo'lsin");
+    if (!await ask(`${cur.code} kartasiga ${n} ta pechat qo'shilsinmi?`)) return;
+    viewClient(await api('add', {token: cur.token, n, req})); buzz('success'); toast(n + " ta pechat qo'shildi ✅");
+  },
+  async reward() { if (!await ask("Sovg'a mijozga berildimi?")) return; viewClient(await api('reward', {token: cur.token, req})); toast("Sovg'a belgilandi"); },
+  async undo() { if (await ask('Oxirgi qo\'shilgan pechat bekor qilinsinmi?')) viewClient(await api('undo', {token: cur.token})); },
+  async unlink() { if (await ask('Mijoz qayta ro\'yxatdan o\'tishi kerak bo\'ladi. Uzilsinmi?')) viewClient(await api('unlink', {token: cur.token})); },
+  async save() { const goal = $('#goal').value, gift = $('#gift').value; await api('save', {goal, gift}); S.settings = {goal, gift}; toast('Saqlandi'); },
+  async import() {
+    const f = $('#file').files[0];
+    if (!f) throw new Error('Avval faylni tanlang');
+    $('#prog').textContent = "O'qilmoqda…";
+    XL = readTable(/\.xlsx$/i.test(f.name) ? await xlsxRows(f) : await csvRows(f));
+    $('#prog').textContent = '';
+    sheet(`<h2>Ustunlarni tekshiring</h2><div class="sub">Faylda ${XL.data.length} ta qator. Har birida namunasi ko'rsatilgan.</div><div style="text-align:left">
+      ${pickList('id', 'Mijoz ID (masalan FAR10313)')}${pickList('tel', 'Telefon raqami')}${pickList('name', 'Ism (ixtiyoriy)')}</div><button class="btn lime" data-do="send">To'g'ri, yuklash</button>`);
+  },
+  async send() {
+    const id = +$('#col_id').value, tel = +$('#col_tel').value, name = +$('#col_name').value;
+    if (id < 0 || tel < 0) throw new Error('ID va telefon ustunini tanlang');
+    const list = toCustomers(XL, id, tel, name), kinds = new Set(list.map(r => r.code.toUpperCase())).size;
+    if (!list.length) throw new Error("Bu ustunda ID yo'q");
+    if (kinds < list.length / 2) throw new Error('Tanlangan ID ustunida qiymatlar takrorlanyapti. Boshqa ustunni tanlang.');
+    close();
+    const out = $('#prog'); let saved = 0;
+    for (let i = 0; i < list.length; i += 2000) {
+      saved += (await api('import', {rows: JSON.stringify(list.slice(i, i + 2000))})).saved;
+      out.textContent = 'Yuklanmoqda… ' + Math.round(Math.min(list.length, i + 2000) / list.length * 100) + '%';
+    }
+    const noTel = list.filter(r => r.phone.replace(/\D/g, '').length < 9).length;
+    out.textContent = `Tayyor: ${saved} ta mijoz saqlandi\nID namunasi: ${list.slice(0, 3).map(r => r.code).join(', ')}` + (noTel ? `\n${noTel} tasida telefon yo'q — ular ro'yxatdan o'ta olmaydi` : '');
   }
 };
 
 let busy = false;
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-do],.sheet');
+  const t = e.target.closest('[data-tab],[data-sec],[data-do],[data-token],.sheet');
   if (!t) return;
   if (t.classList.contains('sheet')) return;
+  if (t.dataset.sec) { section = t.dataset.sec; return viewAdmin(); }
+  if (t.dataset.tab) { tab = t.dataset.tab; close(); return render(); }
   if (busy) return;
   busy = true;
-  try { await DO[t.dataset.do](t); }
+  try { if (t.dataset.token) await openToken(t.dataset.token); else await DO[t.dataset.do](t); }
   catch (err) { toast(err.message); buzz('error'); }
   busy = false;
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S && !SCAN) refresh().catch(() => {}); });
+document.addEventListener('input', e => {
+  if (e.target.id === 'kg') { const k = parseFloat(e.target.value.replace(',', '.')); if (k >= 0) $('#n').value = Math.floor(k / 2); }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S && tab === 'card') refresh().catch(() => {}); });
 
-setInterval(() => { if (!document.hidden && !busy && !SCAN && S && S.card && S.card.stamps >= +S.settings.goal) refresh().catch(() => {}); }, 8000);
+setInterval(() => { if (!document.hidden && !busy && tab === 'card' && S && S.card && S.card.stamps >= +S.settings.goal) refresh().catch(() => {}); }, 8000);
 
-const SCAN = new URLSearchParams(location.search).has('scan');
-if (SCAN) { scanner(); setTimeout(() => { try { DO.scan(); } catch (e) { toast(e.message); } }, 300); }
-else api('state').then(s => { S = s; render(); }).catch(e => $('#main').innerHTML = `<div class="box">${esc(e.message)}</div>`);
+api('state').then(s => { S = s; render(); }).catch(e => $('#main').innerHTML = `<div class="box">${esc(e.message)}</div>`);
 </script>
 </body>
 </html>
