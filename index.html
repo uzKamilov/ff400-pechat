@@ -67,7 +67,7 @@ nav button.on{color:var(--brand);font-weight:700}
 .step{display:flex;align-items:center;gap:14px;margin:14px 0}
 .step button{width:56px;height:56px;border-radius:18px;border:1.5px solid var(--line);font-size:28px;color:var(--brand);flex:none}
 .step input{text-align:center;font-size:28px;font-weight:800}
-.seg{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:5px;position:sticky;top:8px;z-index:4}
+.seg{display:grid;grid-template-columns:repeat(6,1fr);gap:2px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:5px;position:sticky;top:8px;z-index:4}
 .seg button{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0;border-radius:13px;font-size:11px;color:var(--mute)}
 .seg button.on{background:var(--brand);color:#fff;font-weight:700}
 .seg em{position:absolute;top:2px;right:8px;min-width:18px;border-radius:99px;background:#e0344a;color:#fff;font:700 11px/18px system-ui,sans-serif;padding:0 5px}
@@ -186,7 +186,7 @@ async function refresh() {
 }
 
 /* ---------- Admin ---------- */
-const SECTIONS = [['pechat','qr','Pechat'],['pending','gift',"So'rovlar"],['stats','chart','Statistika'],['base','users','Baza'],['settings','gear','Sozlama']];
+const SECTIONS = [['pechat','qr','Pechat'],['pending','gift',"So'rovlar"],['stats','chart','Statistika'],['base','users','Baza'],['send','chart','Xabar'],['settings','gear','Sozlama']];
 let section = 'pechat';
 const rowBtn = c => `<button class="row" data-token="${c.token}"><span>${esc(c.name || 'Mijoz')}<small>${esc(c.code)} · ${esc(c.phone)}</small></span><b>${c.stamps}</b></button>`;
 function viewAdmin() {
@@ -198,6 +198,16 @@ function viewAdmin() {
     stats: () => `<div id="stats"><div class="box sub">Yuklanmoqda…</div></div>`,
     base: () => `<div class="box"><h2>Mijozlar bazasi</h2><div class="sub">Excel (.xlsx) yoki CSV. Ustunlar: ID, ism, telefon. Qayta yuklasangiz pechatlar o'chmaydi.</div>
       <input type="file" id="file" accept=".xlsx,.csv,.txt" style="margin-top:12px"><button class="btn" data-do="import">Yuklash</button><div class="sub" id="prog" style="margin-top:8px;white-space:pre-line"></div></div>`,
+    send: () => `<div class="box"><h2>Yangi xabar</h2>
+    <label for="b_aud">Kimlarga</label><select id="b_aud" style="width:100%;border:1.5px solid var(--line);border-radius:14px;padding:13px;background:#fff;font:inherit"><option value="all">Botga kirgan hammaga</option><option value="reg">Faqat ro'yxatdan o'tganlarga</option></select>
+    <label for="b_img">Rasm (ixtiyoriy)</label><input type="file" id="b_img" accept="image/*"><img id="b_pv" hidden style="width:100%;border-radius:14px;margin-top:10px">
+    <label for="b_txt">Matn</label><textarea id="b_txt" rows="5" placeholder="Xabar matni"></textarea>
+    <label for="b_bt">Tugma nomi (ixtiyoriy)</label><input id="b_bt" placeholder="Masalan: Batafsil">
+    <label for="b_bu">Tugma havolasi</label><input id="b_bu" placeholder="https://t.me/...">
+    <button class="btn ghost" data-do="bcast" data-test="1">Avval o'zimga yuborish</button>
+    <button class="btn lime" data-do="bcast">Hammaga yuborish</button>
+    <div id="p_b" hidden style="height:8px;border-radius:9px;background:var(--line);margin-top:14px;overflow:hidden"><i style="display:block;height:100%;width:0;background:var(--brand);transition:width .3s"></i></div>
+    <div class="sub" id="r_b" style="margin-top:10px;white-space:pre-line" hidden></div></div>`,
     settings: () => `<div class="box"><h2>Sozlamalar</h2>
       <label for="goal">Kartada nechta pechat bo'ladi</label><input id="goal" type="number" value="${esc(S.settings.goal)}">
       <label for="gift">Sovg'a nomi</label><input id="gift" value="${esc(S.settings.gift)}">
@@ -324,6 +334,20 @@ function toCustomers(x, id, tel, name) {
   return x.data.map(r => ({ code: String(r[id] ?? '').trim(), phone: String(r[tel] ?? ''), name: name >= 0 ? String(r[name] ?? '') : '' })).filter(r => r.code);
 }
 
+// Rasmni kichraytirib, JPEG qiladi (Telegram uchun yetarli)
+function shrink(file) {
+  return new Promise((ok, no) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', .85)); };
+    img.onerror = () => no(new Error("Rasmni o'qib bo'lmadi"));
+    img.src = url;
+  });
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function apiRetry(action, data, tries = 3) {
+  for (let i = 0; ; i++) { try { return await api(action, data); } catch (e) { if (i >= tries - 1) throw e; await wait(900 * (i + 1)); } }
+}
+
 const DO = {
   async register() { S = await api('register', {code: $('#code').value, phone: $('#ph').value}); buzz('success'); render(); },
   open() { sheet(`<h2>${esc(S.card.name || 'Mijoz')}</h2><div class="sub">ID: ${esc(S.card.code)} · ${S.card.stamps} / ${esc(S.settings.goal)} pechat</div><button class="btn" data-do="qr">${icon('qr')}Pechat olish</button>`); },
@@ -357,6 +381,26 @@ const DO = {
   async undo() { if (await ask('Oxirgi qo\'shilgan pechat bekor qilinsinmi?')) viewClient(await api('undo', {token: cur.token})); },
   async unlink() { if (await ask('Mijoz qayta ro\'yxatdan o\'tishi kerak bo\'ladi. Uzilsinmi?')) viewClient(await api('unlink', {token: cur.token})); },
   async save() { const goal = $('#goal').value, gift = $('#gift').value; await api('save', {goal, gift}); S.settings = {goal, gift}; toast('Saqlandi'); },
+  async bcast(b) {
+    const test = !!b.dataset.test, txt = $('#b_txt').value.trim(), fi = $('#b_img').files[0];
+    if (!txt && !fi) throw new Error('Matn yozing yoki rasm tanlang');
+    if (!test && !await new Promise(ok => tg && tg.showConfirm ? tg.showConfirm('Xabar hammaga yuborilsinmi?', ok) : ok(confirm('Xabar hammaga yuborilsinmi?')))) return;
+    const out = $('#r_b'), pr = $('#p_b'), bar = pr.firstElementChild; out.hidden = false; out.textContent = 'Yuborilmoqda…';
+    const base = { text: txt, btn_text: $('#b_bt').value.trim(), btn_url: $('#b_bu').value.trim(), audience: $('#b_aud').value };
+    const first = { ...base }; if (fi) first.photo = await shrink(fi);
+    if (test) { await api('broadcast', { ...first, test: '1' }); out.textContent = "Sizga yuborildi, botdan tekshirib ko'ring"; return; }
+    document.querySelectorAll('[data-do=bcast]').forEach(x => x.disabled = true);
+    try {
+      pr.hidden = false; bar.style.width = '3%';
+      let r = await apiRetry('broadcast', { ...first, offset: 0 }), sent = r.sent, bad = r.failed, pid = r.photo_id || '';
+      while (r.next !== null) {
+        bar.style.width = Math.max(3, Math.round(r.next / r.total * 100)) + '%'; out.textContent = 'Yuborildi: ' + sent;
+        r = await apiRetry('broadcast', { ...base, photo_id: pid, offset: r.next }); sent += r.sent; bad += r.failed; pid = r.photo_id || pid;
+      }
+      bar.style.width = '100%'; out.textContent = sent + ' kishiga yuborildi' + (bad ? `\n${bad} tasiga bormadi (botni bloklagan)` : '');
+      buzz('success');
+    } finally { document.querySelectorAll('[data-do=bcast]').forEach(x => x.disabled = false); }
+  },
   async import() {
     const f = $('#file').files[0];
     if (!f) throw new Error('Avval faylni tanlang');
